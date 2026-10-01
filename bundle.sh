@@ -26,6 +26,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 codesign --force --sign - "$APP"
 
-# `open` would just reactivate a running copy instead of launching the new build.
-pkill -x ResourceBar && echo "Quit the running Resource Bar." || true
-echo "Built $APP. Run: open $APP"
+# `open` only reactivates a running copy, so quit it before launching the new build.
+pkill -x ResourceBar || true
+while pgrep -x ResourceBar >/dev/null; do sleep 0.1; done
+rm -rf /Applications/ResourceBar.app
+cp -R "$APP" /Applications/
+open /Applications/ResourceBar.app
+echo "Installed and launched /Applications/ResourceBar.app"
