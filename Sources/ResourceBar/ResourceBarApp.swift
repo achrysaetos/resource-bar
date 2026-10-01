@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import ServiceManagement
 import SwiftUI
 
 @MainActor @Observable
@@ -72,6 +73,7 @@ struct StatsMenu: View {
             Text("MEM \(percent(memory.fraction)) (\(bytes(memory.used)) used, \(bytes(memory.swapUsed)) swap)")
         }
         Divider()
+        LaunchAtLoginToggle()
         Button("Quit Resource Bar") { NSApplication.shared.terminate(nil) }
             .keyboardShortcut("q")
     }
@@ -93,6 +95,21 @@ struct StatsMenu: View {
 
     private func bytes(_ count: UInt64) -> String {
         Int64(count).formatted(.byteCount(style: .memory))
+    }
+}
+
+struct LaunchAtLoginToggle: View {
+    @State private var enabled = SMAppService.mainApp.status == .enabled
+
+    var body: some View {
+        Toggle("Open at Login", isOn: $enabled)
+            .onChange(of: enabled) { _, enabled in
+                do {
+                    if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+                } catch {
+                    self.enabled = SMAppService.mainApp.status == .enabled
+                }
+            }
     }
 }
 
