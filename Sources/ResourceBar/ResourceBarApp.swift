@@ -66,13 +66,10 @@ struct StatsMenu: View {
         ForEach(alerts, id: \.self) { Text($0) }
         if !alerts.isEmpty { Divider() }
         if let cpu = monitor.cpu {
-            Text("CPU \(percent(cpu.total))  (user \(percent(cpu.user)), system \(percent(cpu.system)))")
+            Text("CPU \(percent(cpu.total)) (user \(percent(cpu.user)), system \(percent(cpu.system)))")
         }
         if let memory = monitor.memory {
-            Text("Memory \(bytes(memory.used)) of \(bytes(memory.total))")
-        }
-        if let pressure = monitor.pressure {
-            Text("Memory pressure \(String(describing: pressure))")
+            Text("MEM \(percent(memory.fraction)) (\(bytes(memory.used)) used, \(bytes(memory.swapUsed)) swap)")
         }
         Divider()
         Button("Quit Resource Bar") { NSApplication.shared.terminate(nil) }

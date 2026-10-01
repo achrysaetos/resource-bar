@@ -26,6 +26,7 @@ struct CPUUsage: Equatable {
 struct MemoryUsage: Equatable {
     var used: UInt64
     var total: UInt64
+    var swapUsed: UInt64
     var fraction: Double { Double(used) / Double(total) }
 }
 
@@ -59,9 +60,15 @@ enum Kernel {
         // Fields are not read atomically; an underflow here would trap and quit the app.
         let appPages = internalPages > purgeablePages ? internalPages - purgeablePages : 0
         let usedPages = appPages + UInt64(stats.wire_count) + UInt64(stats.compressor_page_count)
+
+        var swap = xsw_usage()
+        var swapSize = MemoryLayout<xsw_usage>.size
+        guard sysctlbyname("vm.swapusage", &swap, &swapSize, nil, 0) == 0 else { return nil }
+
         return MemoryUsage(
             used: usedPages * pageSize,
-            total: ProcessInfo.processInfo.physicalMemory
+            total: ProcessInfo.processInfo.physicalMemory,
+            swapUsed: swap.xsu_used
         )
     }
 
