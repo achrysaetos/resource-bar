@@ -65,6 +65,13 @@ enum Kernel {
         )
     }
 
+    static func memoryPressure() -> MemoryPressure? {
+        var level: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        guard sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0 else { return nil }
+        return MemoryPressure(kernelLevel: level)
+    }
+
     private static func read<T>(
         _ value: inout T,
         flavor: Int32,

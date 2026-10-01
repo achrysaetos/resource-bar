@@ -6,6 +6,10 @@ import SwiftUI
 final class Monitor {
     private(set) var cpu: CPUUsage?
     private(set) var memory: MemoryUsage?
+    private(set) var pressure: MemoryPressure?
+    private(set) var cpuLoad = SustainedThreshold(enterAbove: 0.85, exitBelow: 0.70, samplesToEnter: 30, samplesToExit: 10)
+    // Written only on change so the menu bar icon redraws only when the alert level moves.
+    private(set) var severity = Severity.calm
     private var lastTicks: CPUTicks?
 
     init() {
@@ -19,10 +23,79 @@ final class Monitor {
 
     private func sample() {
         if let ticks = Kernel.cpuTicks() {
-            if let lastTicks { cpu = CPUUsage(from: lastTicks, to: ticks) }
+            if let lastTicks {
+                let usage = CPUUsage(from: lastTicks, to: ticks)
+                cpu = usage
+                cpuLoad.record(usage.total)
+            }
             lastTicks = ticks
         }
         memory = Kernel.memoryUsage() ?? memory
+        pressure = Kernel.memoryPressure() ?? pressure
+
+        let next = max(pressure?.severity ?? .calm, cpuLoad.isActive ? .warning : .calm)
+        if next != severity { severity = next }
+    }
+}
+
+struct StatusIcon: View {
+    let monitor: Monitor
+
+    var body: some View {
+        Image(nsImage: Self.image(for: monitor.severity))
+    }
+
+    private static func image(for severity: Severity) -> NSImage {
+        let (symbol, color): (String, NSColor?) = switch severity {
+        case .calm: ("gauge.with.dots.needle.33percent", nil)
+        case .warning: ("gauge.with.dots.needle.67percent", .systemOrange)
+        case .critical: ("gauge.with.dots.needle.100percent", .systemRed)
+        }
+        let base = NSImage(systemSymbolName: symbol, accessibilityDescription: "Resource Bar")!
+        guard let color else { return base }
+        let tinted = base.withSymbolConfiguration(.init(paletteColors: [color]))!
+        tinted.isTemplate = false
+        return tinted
+    }
+}
+
+struct StatsMenu: View {
+    let monitor: Monitor
+
+    var body: some View {
+        ForEach(alerts, id: \.self) { Text($0) }
+        if !alerts.isEmpty { Divider() }
+        if let cpu = monitor.cpu {
+            Text("CPU \(percent(cpu.total))  (user \(percent(cpu.user)), system \(percent(cpu.system)))")
+        }
+        if let memory = monitor.memory {
+            Text("Memory \(bytes(memory.used)) of \(bytes(memory.total))")
+        }
+        if let pressure = monitor.pressure {
+            Text("Memory pressure \(String(describing: pressure))")
+        }
+        Divider()
+        Button("Quit Resource Bar") { NSApplication.shared.terminate(nil) }
+            .keyboardShortcut("q")
+    }
+
+    private var alerts: [String] {
+        var alerts: [String] = []
+        if monitor.cpuLoad.isActive {
+            alerts.append("⚠︎ CPU has stayed above \(percent(monitor.cpuLoad.enterAbove))")
+        }
+        if let pressure = monitor.pressure, pressure != .normal {
+            alerts.append("⚠︎ Memory pressure is \(pressure)")
+        }
+        return alerts
+    }
+
+    private func percent(_ fraction: Double) -> String {
+        fraction.formatted(.percent.precision(.fractionLength(0)))
+    }
+
+    private func bytes(_ count: UInt64) -> String {
+        Int64(count).formatted(.byteCount(style: .memory))
     }
 }
 
@@ -36,26 +109,9 @@ struct ResourceBarApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            if let cpu = monitor.cpu {
-                Text("CPU \(percent(cpu.total))  (user \(percent(cpu.user)), system \(percent(cpu.system)))")
-            }
-            if let memory = monitor.memory {
-                Text("Memory \(bytes(memory.used)) of \(bytes(memory.total))")
-            }
-            Divider()
-            Button("Quit Resource Bar") { NSApplication.shared.terminate(nil) }
-                .keyboardShortcut("q")
+            StatsMenu(monitor: monitor)
         } label: {
-            Text("CPU \(monitor.cpu.map { percent($0.total) } ?? "–")  MEM \(monitor.memory.map { percent($0.fraction) } ?? "–")")
-                .monospacedDigit()
+            StatusIcon(monitor: monitor)
         }
-    }
-
-    private func percent(_ fraction: Double) -> String {
-        fraction.formatted(.percent.precision(.fractionLength(0)))
-    }
-
-    private func bytes(_ count: UInt64) -> String {
-        Int64(count).formatted(.byteCount(style: .memory))
     }
 }
