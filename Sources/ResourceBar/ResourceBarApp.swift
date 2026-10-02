@@ -8,6 +8,7 @@ final class Monitor {
     private(set) var cpu: CPUUsage?
     private(set) var memory: MemoryUsage?
     private(set) var pressure: MemoryPressure?
+    private(set) var disk: DiskUsage?
     private(set) var cpuLoad = SustainedThreshold(enterAbove: 0.85, exitBelow: 0.70, samplesToEnter: 30, samplesToExit: 10)
     // Written only on change so the menu bar icon redraws only when the alert level moves.
     private(set) var severity = Severity.calm
@@ -15,8 +16,11 @@ final class Monitor {
 
     init() {
         Task {
+            var second = 0
             while !Task.isCancelled {
+                if second % 60 == 0 { disk = Kernel.diskUsage() ?? disk }
                 sample()
+                second += 1
                 try? await Task.sleep(for: .seconds(1))
             }
         }
@@ -34,7 +38,11 @@ final class Monitor {
         memory = Kernel.memoryUsage() ?? memory
         pressure = Kernel.memoryPressure() ?? pressure
 
-        let next = max(pressure?.severity ?? .calm, cpuLoad.isActive ? .warning : .calm)
+        let next = max(
+            pressure?.severity ?? .calm,
+            disk?.severity ?? .calm,
+            cpuLoad.isActive ? .warning : .calm
+        )
         if next != severity { severity = next }
     }
 }
@@ -70,7 +78,10 @@ struct StatsMenu: View {
             Text("CPU \(percent(cpu.total)) (user \(percent(cpu.user)), system \(percent(cpu.system)))")
         }
         if let memory = monitor.memory {
-            Text("MEM \(percent(memory.fraction)) (\(bytes(memory.used)) used, \(bytes(memory.swapUsed)) swap)")
+            Text("RAM \(percent(memory.fraction)) (\(bytes(memory.used)) used, \(bytes(memory.swapUsed)) swap)")
+        }
+        if let disk = monitor.disk {
+            Text("SSD \(percent(disk.fraction)) (\(storage(disk.used)) of \(storage(disk.total)) used)")
         }
         Divider()
         LaunchAtLoginToggle()
@@ -86,6 +97,9 @@ struct StatsMenu: View {
         if let pressure = monitor.pressure, pressure != .normal {
             alerts.append("⚠︎ Memory pressure is \(pressure)")
         }
+        if let disk = monitor.disk, disk.severity != .calm {
+            alerts.append("⚠︎ SSD has only \(storage(disk.available)) free")
+        }
         return alerts
     }
 
@@ -94,7 +108,12 @@ struct StatsMenu: View {
     }
 
     private func bytes(_ count: UInt64) -> String {
-        Int64(count).formatted(.byteCount(style: .memory))
+        Int64(count).formatted(.byteCount(style: .memory, spellsOutZero: false))
+    }
+
+    // Decimal gigabytes, matching Finder and the drive's advertised size.
+    private func storage(_ count: Int64) -> String {
+        "\((Double(count) / 1e9).formatted(.number.precision(.fractionLength(2)))) GB"
     }
 }
 

@@ -45,3 +45,18 @@ private func threshold() -> SustainedThreshold {
 @Test func liveMemoryPressureIsReadable() {
     #expect(Kernel.memoryPressure() != nil)
 }
+
+@Test func diskSeverityFollowsFreeSpaceThresholds() {
+    let gb: Int64 = 1_000_000_000
+    #expect(DiskUsage(available: 50 * gb, total: 245 * gb).severity == .calm)
+    #expect(DiskUsage(available: 10 * gb, total: 245 * gb).severity == .calm)
+    #expect(DiskUsage(available: 9 * gb, total: 245 * gb).severity == .warning)
+    #expect(DiskUsage(available: 4 * gb, total: 245 * gb).severity == .critical)
+}
+
+@Test func liveDiskUsageIsReadable() throws {
+    let disk = try #require(Kernel.diskUsage())
+    #expect(disk.available > 0)
+    #expect(disk.used > 0)
+    #expect(disk.fraction < 1)
+}

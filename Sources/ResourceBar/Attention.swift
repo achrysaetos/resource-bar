@@ -25,6 +25,17 @@ enum MemoryPressure: Equatable {
     }
 }
 
+extension DiskUsage {
+    static let warningBelow: Int64 = 10_000_000_000
+    static let criticalBelow: Int64 = 5_000_000_000
+
+    var severity: Severity {
+        if available < Self.criticalBelow { return .critical }
+        if available < Self.warningBelow { return .warning }
+        return .calm
+    }
+}
+
 // Starts after `samplesToEnter` consecutive readings above `enterAbove` and stops after
 // `samplesToExit` consecutive readings below `exitBelow`, so spikes and dips don't flip it.
 struct SustainedThreshold {

@@ -30,6 +30,13 @@ struct MemoryUsage: Equatable {
     var fraction: Double { Double(used) / Double(total) }
 }
 
+struct DiskUsage: Equatable {
+    var available: Int64
+    var total: Int64
+    var used: Int64 { total - available }
+    var fraction: Double { Double(used) / Double(total) }
+}
+
 enum Kernel {
     // mach_host_self() adds a port reference on every call, so take one and reuse it.
     private static let host = mach_host_self()
@@ -77,6 +84,17 @@ enum Kernel {
         var size = MemoryLayout<Int32>.size
         guard sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0 else { return nil }
         return MemoryPressure(kernelLevel: level)
+    }
+
+    // Counts purgeable space as available, like Finder. Takes ~7 ms, so sample it sparingly.
+    static func diskUsage() -> DiskUsage? {
+        // A fresh URL each call: URL instances cache resource values.
+        let values = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [
+            .volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey,
+        ])
+        guard let available = values?.volumeAvailableCapacityForImportantUsage,
+              let total = values?.volumeTotalCapacity else { return nil }
+        return DiskUsage(available: available, total: Int64(total))
     }
 
     private static func read<T>(
