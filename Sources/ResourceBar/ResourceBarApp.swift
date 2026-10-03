@@ -145,19 +145,17 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     // One bar per meter: a 15% track with the level filled at 60%, or solid yellow or red when that
-    // resource needs attention. All calm is a template image so it matches the menu bar like any
-    // system icon; otherwise colors resolve at draw time so the calm bars follow light or dark.
+    // resource needs attention. Always drawn with labelColor, never as a template image, so calm bars
+    // look the same whether or not another bar is alerting, and match CodexBar beside it.
     private static func icon(for meters: [Meter]) -> NSImage {
-        let allCalm = meters.allSatisfy { $0.severity == .calm }
-        let base: NSColor = allCalm ? .black : .labelColor
         let image = NSImage(size: NSSize(width: 14, height: 16), flipped: false) { _ in
             for (index, meter) in meters.enumerated() {
                 let track = NSRect(x: CGFloat(index) * 5.5, y: 1, width: 3, height: 14)
-                base.withAlphaComponent(0.15).setFill()
+                NSColor.labelColor.withAlphaComponent(0.15).setFill()
                 NSBezierPath(roundedRect: track, xRadius: 1.5, yRadius: 1.5).fill()
 
                 let fill: NSColor = switch meter.severity {
-                case .calm: base.withAlphaComponent(0.6)
+                case .calm: NSColor.labelColor.withAlphaComponent(0.6)
                 case .warning: .systemYellow
                 case .critical: .systemRed
                 }
@@ -169,7 +167,6 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             }
             return true
         }
-        image.isTemplate = allCalm
         // States only: levels are rounded to pixels here, and the exact numbers are in the menu.
         image.accessibilityDescription = "Resource Bar: " + meters.map { meter in
             let state = switch meter.severity {
