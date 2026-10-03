@@ -1,7 +1,25 @@
-enum Severity: Int, Comparable {
+enum Severity: Equatable {
     case calm, warning, critical
+}
 
-    static func < (a: Severity, b: Severity) -> Bool { a.rawValue < b.rawValue }
+// One bar of the menu bar icon. The level is rounded to the bar's pixel resolution, so two
+// meters are equal exactly when they draw the same pixels and the icon redraws only on change.
+struct Meter: Equatable {
+    static let steps = 28 // a 14 pt bar is 28 pixels tall on a Retina display
+
+    var name: String
+    var level: Int // 0...steps
+    var severity: Severity
+
+    init(_ name: String, fraction: Double?, severity: Severity) {
+        self.name = name
+        // min/max pass NaN through, and Int(NaN) traps, so non-finite values draw an empty bar.
+        let clamped = fraction.map { $0.isFinite ? min(max($0, 0), 1) : 0 } ?? 0
+        self.level = Int((clamped * Double(Self.steps)).rounded())
+        self.severity = severity
+    }
+
+    var fraction: Double { Double(level) / Double(Self.steps) }
 }
 
 enum MemoryPressure: Equatable {
@@ -26,39 +44,47 @@ enum MemoryPressure: Equatable {
 }
 
 extension DiskUsage {
-    static let warningBelow: Int64 = 10_000_000_000
-    static let criticalBelow: Int64 = 5_000_000_000
+    static let warningAt = 0.90
+    static let criticalAt = 0.95
 
+    // No hysteresis needed: disk is sampled once a minute, so it can flip at most that often.
     var severity: Severity {
-        if available < Self.criticalBelow { return .critical }
-        if available < Self.warningBelow { return .warning }
+        if fraction >= Self.criticalAt { return .critical }
+        if fraction >= Self.warningAt { return .warning }
         return .calm
     }
 }
 
-// Starts after `samplesToEnter` consecutive readings above `enterAbove` and stops after
-// `samplesToExit` consecutive readings below `exitBelow`, so spikes and dips don't flip it.
-struct SustainedThreshold {
+// A warning and a critical Hysteresis over the same reading.
+struct LevelAlarm {
+    private(set) var warning: Hysteresis
+    private(set) var critical: Hysteresis
+
+    mutating func record(_ value: Double) {
+        warning.record(value)
+        critical.record(value)
+    }
+
+    var severity: Severity {
+        if critical.isActive { return .critical }
+        if warning.isActive { return .warning }
+        return .calm
+    }
+}
+
+// Turns on above `enterAbove` and off below `exitBelow`. Between the two lines it keeps its state,
+// so a reading hovering at a line doesn't flicker.
+struct Hysteresis {
     let enterAbove: Double
     let exitBelow: Double
-    let samplesToEnter: Int
-    let samplesToExit: Int
     private(set) var isActive = false
-    private var streak = 0
 
-    init(enterAbove: Double, exitBelow: Double, samplesToEnter: Int, samplesToExit: Int) {
+    init(enterAbove: Double, exitBelow: Double) {
         self.enterAbove = enterAbove
         self.exitBelow = exitBelow
-        self.samplesToEnter = samplesToEnter
-        self.samplesToExit = samplesToExit
     }
 
     mutating func record(_ value: Double) {
-        let pushesTowardFlip = isActive ? value < exitBelow : value > enterAbove
-        streak = pushesTowardFlip ? streak + 1 : 0
-        if streak >= (isActive ? samplesToExit : samplesToEnter) {
-            isActive.toggle()
-            streak = 0
-        }
+        if isActive ? value < exitBelow : value > enterAbove { isActive.toggle() }
     }
 }

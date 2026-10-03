@@ -1,38 +1,20 @@
 import Testing
 @testable import ResourceBar
 
-private func threshold() -> SustainedThreshold {
-    SustainedThreshold(enterAbove: 0.85, exitBelow: 0.70, samplesToEnter: 3, samplesToExit: 2)
-}
-
-@Test func sustainedLoadActivatesOnlyAfterEnoughConsecutiveSamples() {
-    var t = threshold()
-    t.record(0.9); t.record(0.9)
-    #expect(!t.isActive)
-    t.record(0.9)
-    #expect(t.isActive)
-}
-
-@Test func briefSpikesNeverActivate() {
-    var t = threshold()
-    for value in [0.9, 0.9, 0.5, 0.9, 0.9, 0.5, 0.9, 0.9] { t.record(value) }
-    #expect(!t.isActive)
-}
-
-@Test func activeStateHoldsBetweenExitAndEnterThresholds() {
-    var t = threshold()
-    for _ in 0..<3 { t.record(0.9) }
-    for _ in 0..<10 { t.record(0.75) }
-    #expect(t.isActive)
-}
-
-@Test func activeStateClearsAfterSustainedDrop() {
-    var t = threshold()
-    for _ in 0..<3 { t.record(0.9) }
-    t.record(0.5); t.record(0.9); t.record(0.5)
-    #expect(t.isActive)
-    t.record(0.5)
-    #expect(!t.isActive)
+@Test func hysteresisTurnsOnAboveEnterAndOffBelowExit() {
+    var h = Hysteresis(enterAbove: 0.50, exitBelow: 0.40)
+    h.record(0.50)
+    #expect(!h.isActive)
+    h.record(0.51)
+    #expect(h.isActive)
+    h.record(0.45)
+    #expect(h.isActive)
+    h.record(0.40)
+    #expect(h.isActive)
+    h.record(0.39)
+    #expect(!h.isActive)
+    h.record(0.45)
+    #expect(!h.isActive)
 }
 
 @Test func kernelPressureLevelsMapToSeverity() {
@@ -46,12 +28,12 @@ private func threshold() -> SustainedThreshold {
     #expect(Kernel.memoryPressure() != nil)
 }
 
-@Test func diskSeverityFollowsFreeSpaceThresholds() {
-    let gb: Int64 = 1_000_000_000
-    #expect(DiskUsage(available: 50 * gb, total: 245 * gb).severity == .calm)
-    #expect(DiskUsage(available: 10 * gb, total: 245 * gb).severity == .calm)
-    #expect(DiskUsage(available: 9 * gb, total: 245 * gb).severity == .warning)
-    #expect(DiskUsage(available: 4 * gb, total: 245 * gb).severity == .critical)
+@Test func diskSeverityFollowsPercentUsedThresholds() {
+    #expect(DiskUsage(available: 50, total: 100).severity == .calm)
+    #expect(DiskUsage(available: 11, total: 100).severity == .calm)
+    #expect(DiskUsage(available: 10, total: 100).severity == .warning)
+    #expect(DiskUsage(available: 6, total: 100).severity == .warning)
+    #expect(DiskUsage(available: 5, total: 100).severity == .critical)
 }
 
 @Test func liveDiskUsageIsReadable() throws {
@@ -59,4 +41,35 @@ private func threshold() -> SustainedThreshold {
     #expect(disk.available > 0)
     #expect(disk.used > 0)
     #expect(disk.fraction < 1)
+}
+
+@Test func meterLevelRoundsToPixelStepsAndClamps() {
+    #expect(Meter("CPU", fraction: 0.5, severity: .calm).level == 14)
+    #expect(Meter("CPU", fraction: 0.51, severity: .calm) == Meter("CPU", fraction: 0.505, severity: .calm))
+    #expect(Meter("CPU", fraction: 1.4, severity: .calm).level == Meter.steps)
+    #expect(Meter("CPU", fraction: nil, severity: .calm).level == 0)
+}
+
+@Test func meterTreatsNonFiniteFractionsAsEmpty() {
+    #expect(Meter("SSD", fraction: .nan, severity: .calm).level == 0)
+    #expect(Meter("SSD", fraction: .infinity, severity: .calm).level == 0)
+}
+
+@Test func levelAlarmEscalatesAndRecoversThroughWarning() {
+    var alarm = LevelAlarm(
+        warning: Hysteresis(enterAbove: 0.50, exitBelow: 0.40),
+        critical: Hysteresis(enterAbove: 0.85, exitBelow: 0.75)
+    )
+    alarm.record(0.6)
+    #expect(alarm.severity == .warning)
+    alarm.record(0.9)
+    #expect(alarm.severity == .critical)
+    alarm.record(0.8)
+    #expect(alarm.severity == .critical)
+    alarm.record(0.6)
+    #expect(alarm.severity == .warning)
+    alarm.record(0.45)
+    #expect(alarm.severity == .warning)
+    alarm.record(0.2)
+    #expect(alarm.severity == .calm)
 }

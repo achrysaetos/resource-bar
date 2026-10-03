@@ -3,23 +3,22 @@ import ServiceManagement
 
 @MainActor
 final class Monitor {
-    static let cpuAlertAbove = 0.85
-
     private(set) var cpu: CPUUsage?
     private(set) var memory: MemoryUsage?
     private(set) var pressure: MemoryPressure?
     private(set) var disk: DiskUsage?
-    private(set) var cpuLoad = SustainedThreshold(
-        enterAbove: Monitor.cpuAlertAbove, exitBelow: 0.70, samplesToEnter: 30, samplesToExit: 10
+    private(set) var cpuAlarm = LevelAlarm(
+        warning: Hysteresis(enterAbove: 0.50, exitBelow: 0.40),
+        critical: Hysteresis(enterAbove: 0.85, exitBelow: 0.75)
     )
     private var lastTicks: CPUTicks?
 
-    var severity: Severity {
-        max(
-            pressure?.severity ?? .calm,
-            disk?.severity ?? .calm,
-            cpuLoad.isActive ? .warning : .calm
-        )
+    var meters: [Meter] {
+        [
+            Meter("CPU", fraction: cpu?.total, severity: cpuAlarm.severity),
+            Meter("RAM", fraction: memory?.fraction, severity: pressure?.severity ?? .calm),
+            Meter("SSD", fraction: disk?.fraction, severity: disk?.severity ?? .calm),
+        ]
     }
 
     func start(onSample: @escaping @MainActor () -> Void) {
@@ -40,7 +39,7 @@ final class Monitor {
             if let lastTicks {
                 let usage = CPUUsage(from: lastTicks, to: ticks)
                 cpu = usage
-                cpuLoad.record(usage.total)
+                cpuAlarm.record(usage.total)
             }
             lastTicks = ticks
         }
@@ -64,7 +63,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private let ramItem = NSMenuItem()
     private let ssdItem = NSMenuItem()
     private let launchAtLoginItem = NSMenuItem(title: "Open at Login", action: nil, keyEquivalent: "")
-    private var shownSeverity: Severity?
+    private var shownMeters: [Meter] = []
 
     override init() {
         super.init()
@@ -109,14 +108,22 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     private func refresh() {
-        if monitor.severity != shownSeverity {
-            shownSeverity = monitor.severity
-            statusItem.button?.image = Self.icon(for: monitor.severity)
+        let meters = monitor.meters
+        if meters != shownMeters {
+            shownMeters = meters
+            statusItem.button?.image = Self.icon(for: meters)
         }
 
-        show(cpuAlert, monitor.cpuLoad.isActive ? "⚠︎ CPU has stayed above \(percent(Monitor.cpuAlertAbove))" : nil)
+        let cpuAlertText: String? = switch monitor.cpuAlarm.severity {
+        case .calm: nil
+        case .warning: "⚠︎ CPU usage is high"
+        case .critical: "⚠︎ CPU usage is very high"
+        }
+        show(cpuAlert, cpuAlertText)
         show(pressureAlert, monitor.pressure.flatMap { $0 == .normal ? nil : "⚠︎ Memory pressure is \($0)" })
-        show(diskAlert, monitor.disk.flatMap { $0.severity == .calm ? nil : "⚠︎ SSD has only \(storage($0.available)) free" })
+        show(diskAlert, monitor.disk.flatMap {
+            $0.severity == .calm ? nil : "⚠︎ SSD is \(percent($0.fraction)) full (\(storage($0.available)) free)"
+        })
         let noAlerts = cpuAlert.isHidden && pressureAlert.isHidden && diskAlert.isHidden
         if alertSeparator.isHidden != noAlerts { alertSeparator.isHidden = noAlerts }
 
@@ -137,25 +144,48 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         if let title, item.title != title { item.title = title }
     }
 
-    private static func icon(for severity: Severity) -> NSImage {
-        let (symbol, color): (String, NSColor?) = switch severity {
-        case .calm: ("gauge.with.dots.needle.33percent", nil)
-        case .warning: ("gauge.with.dots.needle.67percent", .systemOrange)
-        case .critical: ("gauge.with.dots.needle.100percent", .systemRed)
+    // One bar per meter: a 15% track with the level filled at 60%, or solid yellow or red when that
+    // resource needs attention. All calm is a template image so it matches the menu bar like any
+    // system icon; otherwise colors resolve at draw time so the calm bars follow light or dark.
+    private static func icon(for meters: [Meter]) -> NSImage {
+        let allCalm = meters.allSatisfy { $0.severity == .calm }
+        let base: NSColor = allCalm ? .black : .labelColor
+        let image = NSImage(size: NSSize(width: 14, height: 16), flipped: false) { _ in
+            for (index, meter) in meters.enumerated() {
+                let track = NSRect(x: CGFloat(index) * 5.5, y: 1, width: 3, height: 14)
+                base.withAlphaComponent(0.15).setFill()
+                NSBezierPath(roundedRect: track, xRadius: 1.5, yRadius: 1.5).fill()
+
+                let fill: NSColor = switch meter.severity {
+                case .calm: base.withAlphaComponent(0.6)
+                case .warning: .systemYellow
+                case .critical: .systemRed
+                }
+                fill.setFill()
+                var level = track
+                level.size.height = track.height * meter.fraction
+                let radius = min(1.5, level.height / 2)
+                NSBezierPath(roundedRect: level, xRadius: radius, yRadius: radius).fill()
+            }
+            return true
         }
-        let base = NSImage(systemSymbolName: symbol, accessibilityDescription: "Resource Bar")!
-        guard let color else {
-            base.isTemplate = true
-            return base
-        }
-        let tinted = base.withSymbolConfiguration(.init(paletteColors: [color]))!
-        tinted.isTemplate = false
-        return tinted
+        image.isTemplate = allCalm
+        // States only: levels are rounded to pixels here, and the exact numbers are in the menu.
+        image.accessibilityDescription = "Resource Bar: " + meters.map { meter in
+            let state = switch meter.severity {
+            case .calm: "normal"
+            case .warning: "warning"
+            case .critical: "critical"
+            }
+            return "\(meter.name) \(state)"
+        }.joined(separator: ", ")
+        return image
     }
 }
 
+// Rounds down so a shown percentage never reaches a threshold the color hasn't (94.9% shows 94%).
 private func percent(_ fraction: Double) -> String {
-    fraction.formatted(.percent.precision(.fractionLength(0)))
+    fraction.formatted(.percent.precision(.fractionLength(0)).rounded(rule: .down))
 }
 
 private func bytes(_ count: UInt64) -> String {
